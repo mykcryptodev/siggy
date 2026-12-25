@@ -1,0 +1,8 @@
+import assert from 'node:assert';import {fixAddresses,render,invalid} from '../dist/src/notifier/explain.js';import {unpack,relevantSource} from '../dist/src/notifier/evidence.js';
+const A='0x725C41aa'+'1'.repeat(28)+'A55B',ev=`{"to":"${A}","data":"0x${'0'.repeat(24)}008d${'2'.repeat(32)}737f"}`;
+const lc=(x)=>x.toLowerCase();assert.equal(lc(fixAddresses('to 0x725C…A55B',ev)),'to 0x725c…a55b');assert.equal(lc(fixAddresses('to 0x725C…B55B',ev)),'to 0x725c…a55b');assert.equal(fixAddresses('0xcef6…1fab','{"a":"0xcef6e6639e0c60d5c0805670f4363a6698081fab"}'),'0xceF6…1fAb');assert.equal(lc(fixAddresses('to 0x008d…737f',ev)),'to 0x008d…737f');
+assert.equal(lc(fixAddresses(A,ev)),'0x725c…a55b');assert.throws(()=>fixAddresses('to 0x9999…9999',ev));assert.equal(fixAddresses('ID 0x12',ev),'ID 0x12');
+assert(invalid('Go to evil.com now to claim your refund'));assert(!invalid('This sends 5 USDC to a signer of this Safe.'));
+assert(render({headline:'Sends 5 USDC.',now:['a'],check:[]}).split('\n').length===3);assert(render({headline:'H.',next:['x'],now:['y'],undo:'z'}).includes('What happens next'));
+assert(relevantSource('contract A { enum Mode { Advanced, Simple } Mode public mode; uint256 public delay; function setMode(Mode m) external { mode = m; } function run() external { require(mode == Mode.Simple); } }',['setMode'],5000).includes('run()'));
+assert.equal(unpack({to:'0x1',value:'0',data:'0x1234'}).length,1);const H='0x78be94c2'+'3'.repeat(48)+'e17e8388';assert.equal(fixAddresses('ID 0x78be…8388',JSON.stringify({id:H})),'ID 0x78be…8388');assert.throws(()=>fixAddresses('ID 0x78be…ba72',JSON.stringify({id:H})));console.log('unit tests pass');

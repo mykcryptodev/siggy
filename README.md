@@ -7,6 +7,7 @@ A Telegram bot that monitors Gnosis Safe multisig wallets and posts human-readab
 - 🔔 **Real-time notifications** for new pending transactions
 - ✅ **Execution alerts** when transactions go on-chain
 - ❌ **Cancellation notices** when transactions are rejected
+- 🧠 **Plain-language explanations** — what a transaction does to the Safe's money and control, before you sign and after it runs
 - 🔍 **Human-readable decoding** — ERC-20 transfers, approvals, and unknown calldata via 4byte.directory
 - 🚫 **No history spam** — only announces activity after a Safe is added
 - 🔐 **Admin-only management** — only group admins can add/remove Safes
@@ -32,6 +33,27 @@ npm start            # requires DATABASE_URL and TELEGRAM_BOT_TOKEN
 ```
 
 Starting it removes the bot's Telegram webhook, so don't run it alongside a webhook deployment. To run fully on Vercel instead, follow the steps below and add a cron for `/api/poll` to `vercel.json`.
+
+## How explanations work
+
+`src/notifier/evidence.ts` collects facts for any transaction, with nothing specific to one contract: decoded calls (including nested ones), a simulation of the real Safe transaction while it is pending or the receipt once it ran, token movements and prices, Safe signers, modules and guard, contract state, and the relevant parts of the verified source.
+
+`src/notifier/explain.ts` asks a model through Surplus Intelligence to answer fixed questions from those facts, then has a second pass check each claim. Code then rejects links and corrects or rejects any address that is not in the evidence. If anything fails, the alert falls back to the decoded call.
+
+- Key: `~/.openclaw/credentials/surplus/siggy.key`
+- Models, tried in order: `SURPLUS_MODELS` (default `claude-sonnet-5.6,gpt-6.2-sol`)
+
+### Evaluating changes
+
+Cases are real Safe transactions, graded against an answer key built from receipts and source code without using Siggy's code. Case data stays local in `eval/data`.
+
+```bash
+npm run build && node eval/unit.mjs
+export THIRDWEB_RPC_URL=...            # needs archive access
+node eval/sample.mjs && node eval/truth.mjs
+node eval/run.mjs --split dev          # tune on this
+node eval/run.mjs --split holdout      # look at this only for a final score
+```
 
 ## Setup (Vercel)
 

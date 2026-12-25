@@ -13,6 +13,8 @@ interface SendNotificationParams {
   notificationType: NotificationType;
   safeAddress: string;
   chainId: number;
+  /** Plain-language explanation. Without one, the alert shows the decoded call. */
+  explanation?: string | null;
 }
 
 const TELEGRAM_RATE_LIMIT_MS = 1100; // 1.1s between messages per chat to stay under 1/s limit
@@ -48,6 +50,7 @@ export async function sendNotification(params: SendNotificationParams): Promise<
     chainId,
     label,
     notificationType,
+    explanation: params.explanation,
   });
 
   // Rate-limit per chat

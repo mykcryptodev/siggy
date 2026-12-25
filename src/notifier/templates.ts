@@ -89,6 +89,20 @@ async function buildSignerLine(
   return line;
 }
 
+/** The explanation, with its headline in bold. All of it is untrusted text, so everything is escaped. */
+function formatExplanation(explanation: string): string {
+  const [headline = '', ...rest] = explanation.split('\n');
+  const body = rest.join('\n').split('\n').map((line) => {
+    const title = /^(What happens right away|What happens next|Who's in control|Worth checking)$/.test(line);
+    const inline = /^(Not touched|To undo it): (.*)$/.exec(line);
+    if (title) return `<b>${escapeHtml(line)}</b>`;
+    return inline ? `<b>${inline[1]}:</b> ${escapeHtml(inline[2]!)}` : escapeHtml(line);
+  }).join('\n');
+  return `<b>${escapeHtml(headline)}</b>\n${body}`;
+}
+
+const AI_NOTE = '<i>AI summary of onchain data. It can be wrong, so check the details in Safe.</i>';
+
 /**
  * Format a "New pending transaction" notification message (HTML)
  */
@@ -98,8 +112,9 @@ export async function formatPendingMessage(params: {
   chainId: number;
   label: string | null;
   title?: string;
+  explanation?: string | null;
 }): Promise<string> {
-  const { tx, safeAddress, chainId, label, title = '🔔 <b>New transaction proposed</b>' } = params;
+  const { tx, safeAddress, chainId, label, title = '🔔 <b>New transaction proposed</b>', explanation } = params;
   const chain = getChain(chainId);
   const decoded = tx.decodedSummary as DecodedSummaryJson | null;
 
@@ -113,8 +128,9 @@ export async function formatPendingMessage(params: {
   return (
     `${title}\n` +
     `<i>Safe: ${safeLabel} (${escapeHtml(chain.name)})</i>\n\n` +
-    `📤 ${summary}${warnings}\n` +
-    `💰 Native currency only: ${escapeHtml(value)}\n` +
+    (explanation
+      ? `${formatExplanation(explanation)}\n${warnings ? warnings + '\n' : ''}\n${AI_NOTE}\n\n`
+      : `📤 ${summary}${warnings}\n💰 Native currency only: ${escapeHtml(value)}\n`) +
     `🔢 Nonce: #${tx.nonce ?? '?'}\n` +
     `${signerLine}\n\n` +
     `<a href="${safeUrl}">View on Safe ↗</a>`
@@ -129,8 +145,9 @@ export async function formatExecutedMessage(params: {
   safeAddress: string;
   chainId: number;
   label: string | null;
+  explanation?: string | null;
 }): Promise<string> {
-  const { tx, safeAddress, chainId, label } = params;
+  const { tx, safeAddress, chainId, label, explanation } = params;
   const chain = getChain(chainId);
   const decoded = tx.decodedSummary as DecodedSummaryJson | null;
 
@@ -149,7 +166,7 @@ export async function formatExecutedMessage(params: {
   return (
     `${isModuleTx(tx) ? '⚙️ <b>Module transaction executed</b>' : '✅ <b>Transaction executed</b>'}\n` +
     `<i>Safe: ${safeLabel} (${escapeHtml(chain.name)})</i>\n\n` +
-    `📤 ${summary}` +
+    (explanation ? `${formatExplanation(explanation)}\n\n${AI_NOTE}\n` : `📤 ${summary}`) +
     (tx.nonce === null ? '' : `\n🔢 Nonce: #${tx.nonce}`) +
     explorerLine
   );
@@ -189,6 +206,7 @@ export async function formatNotificationMessage(params: {
   chainId: number;
   label: string | null;
   notificationType: NotificationType;
+  explanation?: string | null;
 }): Promise<string> {
   switch (params.notificationType) {
     case 'pending':
