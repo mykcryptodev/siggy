@@ -11,6 +11,7 @@ import {
   upsertSafeTransaction,
   wasNotificationSent,
 } from '../db/queries.js';
+import { explain } from '../notifier/explain.js';
 import { sendNotification } from '../notifier/index.js';
 import type { DecodedSummaryJson, NotificationType, safeTransactions } from '../db/schema.js';
 
@@ -134,7 +135,7 @@ async function handleExecution(event: ExecutionEvent, chainId: number): Promise<
       },
       confirmationCount: 0,
       requiredConfirmations: null,
-      rawPayload: { module: event.calls[0]?.module ?? null },
+      rawPayload: { calls: event.calls, module: event.calls[0]?.module ?? null },
     });
   } else {
     const safeTxHash = event.safeTxHash!;
@@ -173,15 +174,22 @@ async function notify(
   since: Date,
   alreadyCovered: Set<number> = new Set(),
 ): Promise<{ sent: number; justSentTo: Set<number> }> {
+  let explanation: string | null | undefined;
   const justSentTo = new Set<number>();
   for (const { community, watchingSince } of await getWatchersForSafe(dbTx.safeAddress, dbTx.chainId)) {
     if (since < watchingSince) continue;
     if (await wasNotificationSent(dbTx.id, community.id, notificationType)) continue;
     let telegramMessageId: number | null = null;
     if (!alreadyCovered.has(community.id)) {
+      if (explanation === undefined && (notificationType === 'pending' || notificationType === 'executed')) {
+        explanation = await explain(dbTx);
+      }
       telegramMessageId = await sendNotification({
         community,
-        safeTx: dbTx,
+        safeTx: explanation ? { ...dbTx, decodedSummary: {
+          type: 'contract_call', confidence: 'medium', ...dbTx.decodedSummary,
+          summary: 'Surplus AI estimate — verify in Safe\n' + explanation,
+        }} : dbTx,
         notificationType,
         safeAddress: dbTx.safeAddress,
         chainId: dbTx.chainId,
