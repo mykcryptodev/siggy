@@ -114,7 +114,7 @@ export async function formatPendingMessage(params: {
     `${title}\n` +
     `<i>Safe: ${safeLabel} (${escapeHtml(chain.name)})</i>\n\n` +
     `📤 ${summary}${warnings}\n` +
-    `💰 Value: ${escapeHtml(value)}\n` +
+    `💰 Native currency only: ${escapeHtml(value)}\n` +
     `🔢 Nonce: #${tx.nonce ?? '?'}\n` +
     `${signerLine}\n\n` +
     `<a href="${safeUrl}">View on Safe ↗</a>`
