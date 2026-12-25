@@ -5,6 +5,7 @@ import {
   getAllDistinctMonitoredSafes,
   getChainCursor,
   getSafeTransaction,
+  getSharedSafes,
   getWatchersForSafe,
   recordNotificationSent,
   setChainCursor,
@@ -176,20 +177,21 @@ async function notify(
 ): Promise<{ sent: number; justSentTo: Set<number> }> {
   let explanation: string | null | undefined;
   const justSentTo = new Set<number>();
-  for (const { community, watchingSince } of await getWatchersForSafe(dbTx.safeAddress, dbTx.chainId)) {
+  const watchers = await getWatchersForSafe(dbTx.safeAddress, dbTx.chainId);
+  for (const { community, watchingSince } of watchers) {
     if (since < watchingSince) continue;
     if (await wasNotificationSent(dbTx.id, community.id, notificationType)) continue;
     let telegramMessageId: number | null = null;
     if (!alreadyCovered.has(community.id)) {
       if (explanation === undefined && (notificationType === 'pending' || notificationType === 'executed')) {
-        explanation = await explain(dbTx);
+        // One text goes to every chat, so only mention other Safes that all of them already watch.
+        const siblings = await getSharedSafes(watchers.map((w) => w.community.id), dbTx.chainId);
+        explanation = await explain(dbTx, { siblings });
       }
       telegramMessageId = await sendNotification({
         community,
-        safeTx: explanation ? { ...dbTx, decodedSummary: {
-          type: 'contract_call', confidence: 'medium', ...dbTx.decodedSummary,
-          summary: 'Surplus AI estimate — verify in Safe\n' + explanation,
-        }} : dbTx,
+        safeTx: dbTx,
+        explanation: explanation ?? null,
         notificationType,
         safeAddress: dbTx.safeAddress,
         chainId: dbTx.chainId,

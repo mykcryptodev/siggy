@@ -173,6 +173,19 @@ export async function getWatchersForSafe(
     );
 }
 
+/** Safes on this chain that every one of these communities watches. */
+export async function getSharedSafes(
+  communityIds: number[],
+  chainId: number,
+): Promise<Array<{ address: string; label: string | null }>> {
+  const lists = await Promise.all(communityIds.map((id) => getMonitoredSafesForCommunity(id)));
+  const [first = [], ...others] = lists.map((l) => l.filter((s) => s.chainId === chainId));
+  return first
+    .filter((s) => others.every((l) => l.some((o) => o.safeAddress === s.safeAddress)))
+    // Labels are private to a chat, so use them only when there is a single one.
+    .map((s) => ({ address: s.safeAddress, label: others.length ? null : s.label }));
+}
+
 export async function getChainCursor(chainId: number): Promise<number | null> {
   const [row] = await db.select().from(chainCursors).where(eq(chainCursors.chainId, chainId));
   return row?.lastBlock ?? null;
