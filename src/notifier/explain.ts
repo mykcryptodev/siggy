@@ -71,6 +71,14 @@ Check every claim in the draft against the evidence:
 
 Check what is missing: power that works without signatures (who gets it, with their shortened address, how much it can reach, whether later deposits are included, who can stop it); what happens after this transaction; all other assets that stay out of reach (native currency and otherAssetsInThisSafe); a contract created in the last few days; the same code on the group's other Safes; a deadline; how to undo it.
 
+When code gains power (for example a module is enabled), check these one by one and add any that the evidence supports:
+- The headline's subject is the contract, not the signer who triggers it, and it says "without asking the signers again".
+- The module's address, and that it is newly turned on.
+- When it can act again after the first time, and that this needs no signatures.
+- Who can change its settings, pause it and remove it: say all three.
+- Its creation date if within the last few days, the group's other Safes that run the same code, and any request that expires, with date and time.
+- Undoing it: stop the module, then withdraw from the named protocol, with the number of signatures.
+
 Check that a busy person who is not a developer understands every sentence at first read, that nothing is said twice, and that the whole alert is under 190 words.
 
 Remove what is unsupported, fix what is wrong, add what is important and missing, shorten what is long. Keep wording that is already right. Add no caveats that carry no information.
