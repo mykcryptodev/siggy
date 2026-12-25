@@ -5,6 +5,7 @@ import {
   monitoredSafes,
   safeTransactions,
   notificationsSent,
+  chainCursors,
   type TxStatus,
   type NotificationType,
   type DecodedSummaryJson,
@@ -155,12 +156,12 @@ export async function getAllDistinctMonitoredSafes(): Promise<
   return results;
 }
 
-export async function getCommunitiesForSafe(
+export async function getWatchersForSafe(
   safeAddress: string,
   chainId: number,
-): Promise<(typeof communities.$inferSelect)[]> {
+): Promise<Array<{ community: typeof communities.$inferSelect; watchingSince: Date }>> {
   return db
-    .select({ communities })
+    .select({ community: communities, watchingSince: monitoredSafes.createdAt })
     .from(communities)
     .innerJoin(monitoredSafes, eq(monitoredSafes.communityId, communities.id))
     .where(
@@ -169,8 +170,19 @@ export async function getCommunitiesForSafe(
         eq(monitoredSafes.chainId, chainId),
         eq(communities.isActive, true),
       ),
-    )
-    .then((rows) => rows.map((r) => r.communities));
+    );
+}
+
+export async function getChainCursor(chainId: number): Promise<number | null> {
+  const [row] = await db.select().from(chainCursors).where(eq(chainCursors.chainId, chainId));
+  return row?.lastBlock ?? null;
+}
+
+export async function setChainCursor(chainId: number, lastBlock: number): Promise<void> {
+  await db
+    .insert(chainCursors)
+    .values({ chainId, lastBlock })
+    .onConflictDoUpdate({ target: chainCursors.chainId, set: { lastBlock } });
 }
 
 export async function getMonitoredSafeLabel(
@@ -234,10 +246,17 @@ export async function upsertSafeTransaction(params: {
     .onConflictDoUpdate({
       target: [safeTransactions.safeTxHash, safeTransactions.chainId],
       set: {
-        // Never overwrite watermarked status — watermarked = "we saw this at signup, don't notify"
-        status: sql`CASE WHEN ${safeTransactions.status} = 'watermarked' THEN ${safeTransactions.status} ELSE ${params.status} END`,
+        // The queue can lag behind the chain, so 'pending' never replaces another status
+        status:
+          params.status === 'pending' ? sql`${safeTransactions.status}` : params.status,
+        nonce: params.nonce,
+        toAddress: params.toAddress,
+        valueWei: params.valueWei,
+        calldata: params.calldata,
         confirmationCount: params.confirmationCount,
-        onChainHash: params.onChainHash,
+        requiredConfirmations: params.requiredConfirmations,
+        rawPayload: params.rawPayload,
+        onChainHash: sql`coalesce(${params.onChainHash}, ${safeTransactions.onChainHash})`,
         decodedSummary: params.decodedSummary,
         lastUpdatedAt: new Date(),
       },
@@ -261,57 +280,6 @@ export async function getSafeTransaction(
     )
     .limit(1);
   return result ?? null;
-}
-
-export async function getExistingTxHashesForSafe(
-  safeAddress: string,
-  chainId: number,
-): Promise<string[]> {
-  const results = await db
-    .select({ safeTxHash: safeTransactions.safeTxHash })
-    .from(safeTransactions)
-    .where(
-      and(
-        eq(safeTransactions.safeAddress, safeAddress.toLowerCase()),
-        eq(safeTransactions.chainId, chainId),
-      ),
-    );
-  return results.map((r) => r.safeTxHash);
-}
-
-export async function bulkInsertWatermarkedTxHashes(
-  safeAddress: string,
-  chainId: number,
-  hashes: string[],
-): Promise<void> {
-  if (hashes.length === 0) return;
-
-  const values = hashes.map((h) => ({
-    safeAddress: safeAddress.toLowerCase(),
-    chainId,
-    safeTxHash: h,
-    nonce: null,
-    status: 'watermarked' as TxStatus,
-    txType: null,
-    toAddress: null,
-    valueWei: null,
-    calldata: null,
-    decodedSummary: null,
-    onChainHash: null,
-    confirmationCount: 0,
-    requiredConfirmations: null,
-    rawPayload: {},
-  }));
-
-  // Insert in batches to avoid hitting parameter limits
-  const BATCH_SIZE = 100;
-  for (let i = 0; i < values.length; i += BATCH_SIZE) {
-    const batch = values.slice(i, i + BATCH_SIZE);
-    await db
-      .insert(safeTransactions)
-      .values(batch)
-      .onConflictDoNothing();
-  }
 }
 
 // ──────────────────────────────────────────────

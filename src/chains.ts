@@ -2,7 +2,6 @@ export interface ChainConfig {
   chainId: number;
   name: string;
   shortName: string;
-  stsBaseUrl: string;
   explorerBaseUrl: string;
   rpcUrl: string;
   nativeCurrency: string;
@@ -14,9 +13,8 @@ export const CHAINS: Record<number, ChainConfig> = {
     chainId: 1,
     name: 'Ethereum',
     shortName: 'eth',
-    stsBaseUrl: 'https://api.safe.global/tx-service/mainnet',
     explorerBaseUrl: 'https://etherscan.io',
-    rpcUrl: 'https://cloudflare-eth.com',
+    rpcUrl: 'https://ethereum-rpc.publicnode.com',
     nativeCurrency: 'ETH',
     safePrefix: 'eth',
   },
@@ -24,9 +22,8 @@ export const CHAINS: Record<number, ChainConfig> = {
     chainId: 8453,
     name: 'Base',
     shortName: 'base',
-    stsBaseUrl: 'https://api.safe.global/tx-service/base',
     explorerBaseUrl: 'https://basescan.org',
-    rpcUrl: 'https://mainnet.base.org',
+    rpcUrl: 'https://base-rpc.publicnode.com',
     nativeCurrency: 'ETH',
     safePrefix: 'base',
   },
@@ -34,9 +31,8 @@ export const CHAINS: Record<number, ChainConfig> = {
     chainId: 10,
     name: 'Optimism',
     shortName: 'oeth',
-    stsBaseUrl: 'https://api.safe.global/tx-service/optimism',
     explorerBaseUrl: 'https://optimistic.etherscan.io',
-    rpcUrl: 'https://mainnet.optimism.io',
+    rpcUrl: 'https://optimism-rpc.publicnode.com',
     nativeCurrency: 'ETH',
     safePrefix: 'oeth',
   },
@@ -44,7 +40,6 @@ export const CHAINS: Record<number, ChainConfig> = {
     chainId: 42161,
     name: 'Arbitrum',
     shortName: 'arb1',
-    stsBaseUrl: 'https://api.safe.global/tx-service/arbitrum',
     explorerBaseUrl: 'https://arbiscan.io',
     rpcUrl: 'https://arb1.arbitrum.io/rpc',
     nativeCurrency: 'ETH',
@@ -54,9 +49,8 @@ export const CHAINS: Record<number, ChainConfig> = {
     chainId: 137,
     name: 'Polygon',
     shortName: 'matic',
-    stsBaseUrl: 'https://api.safe.global/tx-service/polygon',
     explorerBaseUrl: 'https://polygonscan.com',
-    rpcUrl: 'https://polygon-rpc.com',
+    rpcUrl: 'https://polygon-bor-rpc.publicnode.com',
     nativeCurrency: 'MATIC',
     safePrefix: 'matic',
   },
@@ -64,7 +58,6 @@ export const CHAINS: Record<number, ChainConfig> = {
     chainId: 4663,
     name: 'Robinhood Chain',
     shortName: 'robinhood',
-    stsBaseUrl: 'https://api.safe.global/tx-service/robinhood',
     explorerBaseUrl: 'https://robinhoodchain.blockscout.com',
     rpcUrl: 'https://rpc.mainnet.chain.robinhood.com',
     nativeCurrency: 'ETH',
@@ -74,9 +67,8 @@ export const CHAINS: Record<number, ChainConfig> = {
     chainId: 100,
     name: 'Gnosis',
     shortName: 'gno',
-    stsBaseUrl: 'https://api.safe.global/tx-service/gnosis-chain',
     explorerBaseUrl: 'https://gnosisscan.io',
-    rpcUrl: 'https://rpc.gnosischain.com',
+    rpcUrl: 'https://gnosis-rpc.publicnode.com',
     nativeCurrency: 'xDAI',
     safePrefix: 'gno',
   },

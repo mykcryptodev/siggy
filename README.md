@@ -8,7 +8,7 @@ A Telegram bot that monitors Gnosis Safe multisig wallets and posts human-readab
 - ✅ **Execution alerts** when transactions go on-chain
 - ❌ **Cancellation notices** when transactions are rejected
 - 🔍 **Human-readable decoding** — ERC-20 transfers, approvals, and unknown calldata via 4byte.directory
-- 🚫 **No history spam** — watermarks existing transactions on add
+- 🚫 **No history spam** — only announces activity after a Safe is added
 - 🔐 **Admin-only management** — only group admins can add/remove Safes
 - 🌐 **Multi-chain** — Ethereum, Base, Optimism, Arbitrum, Polygon, Gnosis, Robinhood Chain
 
@@ -133,21 +133,12 @@ With chain and optional label:
 
 ## Architecture
 
-```
-Vercel Cron (every 60s)
-  → /api/poll
-    → Fetch all monitored Safes from DB
-    → For each Safe: GET /api/v1/safes/{address}/multisig-transactions/
-    → Detect new/changed transactions
-    → Decode calldata (ETH transfer → ERC-20 → 4byte.directory → fallback)
-    → Send Telegram notifications
-    → Record in notifications_sent (dedup)
+Every 60 seconds Siggy:
 
-Telegram Webhook
-  → /api/telegram
-    → Grammy handles commands
-    → /addsafe: watermark existing txs, then monitor
-```
+1. Reads multisig and module executions from each chain's public RPC (`src/poller/onchain.ts`). This uses no Safe API quota.
+2. Reads pending transactions and signatures from the Safe Queue Service (`src/poller/safeApi.ts`), up to 100 Safes per request.
+
+The Safe API has a 30-day request quota, and rejected requests count against it. Siggy reads the quota headers and spreads the remaining requests over the time left. Without `SAFE_API_KEY` the quota is 5,000 requests, or roughly one check every 6 to 10 minutes. With a free Builder key it is 50,000, enough for one check a minute.
 
 ## Database Schema
 
@@ -177,6 +168,7 @@ npm run typecheck
 |----------|----------|-------------|
 | `TELEGRAM_BOT_TOKEN` | ✅ | From @BotFather |
 | `DATABASE_URL` | ✅ | PostgreSQL connection string |
+| `SAFE_API_KEY` | Recommended | Free key from developer.safe.global for faster proposal alerts |
 | `REDIS_URL` | ❌ | For future BullMQ queue support |
 | `WEBHOOK_SECRET` | Recommended | Validates Telegram webhook requests |
 | `CRON_SECRET` | Recommended | Protects /api/poll endpoint |

@@ -98,7 +98,7 @@ export interface DecodedSummaryJson {
 // ──────────────────────────────────────────────
 // notifications_sent
 // ──────────────────────────────────────────────
-export type NotificationType = 'pending' | 'executed' | 'cancelled';
+export type NotificationType = 'pending' | 'ready' | 'executed' | 'cancelled';
 
 export const notificationsSent = pgTable(
   'notifications_sent',
@@ -122,6 +122,14 @@ export const notificationsSent = pgTable(
     ),
   }),
 );
+
+// ──────────────────────────────────────────────
+// chain_cursors: last block scanned for executions
+// ──────────────────────────────────────────────
+export const chainCursors = pgTable('chain_cursors', {
+  chainId: integer('chain_id').primaryKey(),
+  lastBlock: bigint('last_block', { mode: 'number' }).notNull(),
+});
 
 // ──────────────────────────────────────────────
 // Relations

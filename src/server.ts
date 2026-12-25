@@ -17,17 +17,12 @@ let currentPoll: Promise<void> = Promise.resolve();
 async function pollOnce(): Promise<void> {
   const startTime = Date.now();
   try {
-    const { results, totalNotifications } = await runPoll();
-    const errors = results.filter((r) => r.error);
+    const { safesWatched, notificationsSent, errors } = await runPoll();
     console.log(
-      `[poll] Completed in ${Date.now() - startTime}ms — ` +
-      `${results.length} Safes processed, ` +
-      `${totalNotifications} notifications sent, ` +
-      `${errors.length} errors`,
+      `[poll] ${Date.now() - startTime}ms, ${safesWatched} Safes, ` +
+      `${notificationsSent} notifications sent, ${errors.length} errors`,
     );
-    for (const e of errors) {
-      console.error(`[poll] Error for ${e.safeAddress} (chain ${e.chainId}): ${e.error}`);
-    }
+    for (const e of errors) console.error(`[poll] Error: ${e}`);
   } catch (err) {
     console.error('[poll] Fatal error:', err);
   }

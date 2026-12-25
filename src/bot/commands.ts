@@ -9,7 +9,6 @@ import {
   countMonitoredSafes,
   countActiveCommunities,
 } from '../db/queries.js';
-import { watermarkSafe } from '../poller/watermark.js';
 import { requireAdmin, ensureCommunity } from './middleware.js';
 import { CHAINS, SUPPORTED_CHAIN_IDS, getChain } from '../chains.js';
 import { isAddress, getAddress } from 'viem';
@@ -215,7 +214,7 @@ async function doAddSafe(
   const safeLabel = label ? ` (${label})` : '';
 
   const statusMsg = await ctx.reply(
-    `⏳ Adding <code>${safeAddress}</code> on ${chain.name}${safeLabel}...\nFetching transaction history to set watermark...`,
+    `⏳ Adding <code>${safeAddress}</code> on ${chain.name}${safeLabel}...`,
     { parse_mode: 'HTML' },
   );
 
@@ -229,26 +228,14 @@ async function doAddSafe(
       addedBy: ctx.from ? BigInt(ctx.from.id) : BigInt(0),
     });
 
-    // Watermark: record all existing tx hashes so we don't send historical notifications
-    let watermarkedCount = 0;
-    try {
-      watermarkedCount = await watermarkSafe(safeAddress, chainId);
-    } catch (err) {
-      console.error('[commands] Watermark failed:', err);
-      // Non-fatal — continue without watermark
-    }
-
-    const watermarkNote =
-      watermarkedCount > 0
-        ? `\nWatermarked ${watermarkedCount} existing transaction(s) — no historical spam.`
-        : '\nNo existing transactions found.';
-
     await ctx.api.editMessageText(
       community.telegramChatId.toString(),
       statusMsg.message_id,
       `✅ <b>Now monitoring Safe</b>: <code>${safeAddress}</code>${safeLabel}\n` +
-      `<b>Chain:</b> ${chain.name}\n${watermarkNote}\n\n` +
-      `I'll notify this chat for every new, executed, or cancelled transaction.`,
+      `<b>Chain:</b> ${chain.name}\n\n` +
+      `I'll post here when a transaction is proposed, ready to execute, executed, or fails, ` +
+      `including transactions made by modules.\n` +
+      `Anything already in the queue will only be announced when it executes.`,
       { parse_mode: 'HTML' },
     );
   } catch (err) {
@@ -427,7 +414,7 @@ export function registerStatus(bot: Bot<Context>): void {
       `🌐 Total monitored Safes: ${totalSafes}\n` +
       `👥 Active communities: ${totalCommunities}\n` +
       `📍 Safes in this chat: ${localSafes.length}\n\n` +
-      `⏰ Last check: every 60 seconds (Vercel Cron)`,
+      `⏰ Executions: checked every minute\n📝 Proposals: checked as often as Safe's API quota allows`,
       { parse_mode: 'HTML' },
     );
   });

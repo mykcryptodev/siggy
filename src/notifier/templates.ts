@@ -33,6 +33,10 @@ async function getSafeLabel(safeAddress: string, label: string | null, chainId: 
   return escapeHtml(resolved);
 }
 
+function isModuleTx(tx: SafeTx): boolean {
+  return tx.safeTxHash.startsWith('module:');
+}
+
 function getSummary(decoded: DecodedSummaryJson | null, tx: SafeTx): string {
   if (decoded?.summary) return escapeHtml(decoded.summary);
   if (tx.toAddress) return `Contract interaction with ${shortenAddress(tx.toAddress)}`;
@@ -93,8 +97,9 @@ export async function formatPendingMessage(params: {
   safeAddress: string;
   chainId: number;
   label: string | null;
+  title?: string;
 }): Promise<string> {
-  const { tx, safeAddress, chainId, label } = params;
+  const { tx, safeAddress, chainId, label, title = '🔔 <b>New transaction proposed</b>' } = params;
   const chain = getChain(chainId);
   const decoded = tx.decodedSummary as DecodedSummaryJson | null;
 
@@ -106,7 +111,7 @@ export async function formatPendingMessage(params: {
   const signerLine = await buildSignerLine(tx, chainId);
 
   return (
-    `🔔 <b>New transaction proposed</b>\n` +
+    `${title}\n` +
     `<i>Safe: ${safeLabel} (${escapeHtml(chain.name)})</i>\n\n` +
     `📤 ${summary}${warnings}\n` +
     `💰 Value: ${escapeHtml(value)}\n` +
@@ -142,16 +147,16 @@ export async function formatExecutedMessage(params: {
   }
 
   return (
-    `✅ <b>Transaction executed</b>\n` +
+    `${isModuleTx(tx) ? '⚙️ <b>Module transaction executed</b>' : '✅ <b>Transaction executed</b>'}\n` +
     `<i>Safe: ${safeLabel} (${escapeHtml(chain.name)})</i>\n\n` +
-    `📤 ${summary}\n` +
-    `🔢 Nonce: #${tx.nonce ?? '?'}` +
+    `📤 ${summary}` +
+    (tx.nonce === null ? '' : `\n🔢 Nonce: #${tx.nonce}`) +
     explorerLine
   );
 }
 
 /**
- * Format a "Transaction cancelled" notification message (HTML)
+ * Format a "Transaction failed onchain" notification message (HTML)
  */
 export async function formatCancelledMessage(params: {
   tx: SafeTx;
@@ -167,10 +172,11 @@ export async function formatCancelledMessage(params: {
   const summary = getSummary(decoded, tx);
 
   return (
-    `❌ <b>Transaction cancelled</b>\n` +
+    `❌ <b>${isModuleTx(tx) ? 'Module transaction' : 'Transaction'} failed onchain</b>\n` +
     `<i>Safe: ${safeLabel} (${escapeHtml(chain.name)})</i>\n\n` +
-    `📤 Was: ${summary}\n` +
-    `🔢 Nonce: #${tx.nonce ?? '?'}`
+    `📤 Was: ${summary}` +
+    (tx.nonce === null ? '' : `\n🔢 Nonce: #${tx.nonce}`) +
+    (tx.onChainHash ? `\n<a href="${getExplorerTxUrl(tx.onChainHash, chainId)}">View on Explorer ↗</a>` : '')
   );
 }
 
@@ -187,6 +193,8 @@ export async function formatNotificationMessage(params: {
   switch (params.notificationType) {
     case 'pending':
       return formatPendingMessage(params);
+    case 'ready':
+      return formatPendingMessage({ ...params, title: '✍️ <b>Fully signed</b>' });
     case 'executed':
       return formatExecutedMessage(params);
     case 'cancelled':

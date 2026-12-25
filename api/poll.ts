@@ -29,32 +29,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse): 
   const startTime = Date.now();
 
   try {
-    const { results, totalNotifications } = await runPoll();
-
-    const elapsed = Date.now() - startTime;
-    const errors = results.filter((r) => r.error);
-
-    console.log(
-      `[poll] Completed in ${elapsed}ms — ` +
-      `${results.length} Safes processed, ` +
-      `${totalNotifications} notifications sent, ` +
-      `${errors.length} errors`,
-    );
-
-    if (errors.length > 0) {
-      for (const e of errors) {
-        console.error(`[poll] Error for ${e.safeAddress} (chain ${e.chainId}): ${e.error}`);
-      }
-    }
-
-    res.status(200).json({
-      ok: true,
-      safesProcessed: results.length,
-      notificationsSent: totalNotifications,
-      errors: errors.length,
-      errorDetails: errors.map(e => ({ safe: e.safeAddress, error: e.error })),
-      elapsedMs: elapsed,
-    });
+    const result = await runPoll();
+    for (const e of result.errors) console.error(`[poll] Error: ${e}`);
+    res.status(200).json({ ok: true, ...result, elapsedMs: Date.now() - startTime });
   } catch (err) {
     const elapsed = Date.now() - startTime;
     console.error('[poll] Fatal error:', err);

@@ -1,175 +1,199 @@
-import { fetchMultisigTransactions, getTxStatus, SafeFetchError } from './fetcher.js';
+import { fetchQueueIfDue, fetchTxByHash, type QueueTx } from './safeApi.js';
+import { fetchExecutions, getThreshold, type ExecutionEvent } from './onchain.js';
 import { decodeTx } from '../decoder/index.js';
 import {
   getAllDistinctMonitoredSafes,
-  getExistingTxHashesForSafe,
-  upsertSafeTransaction,
+  getChainCursor,
   getSafeTransaction,
-  getCommunitiesForSafe,
-  wasNotificationSent,
+  getWatchersForSafe,
   recordNotificationSent,
+  setChainCursor,
+  upsertSafeTransaction,
+  wasNotificationSent,
 } from '../db/queries.js';
 import { sendNotification } from '../notifier/index.js';
-import type { TxStatus, TxType } from '../db/schema.js';
+import type { DecodedSummaryJson, NotificationType, safeTransactions } from '../db/schema.js';
 
-const POLL_BATCH_SIZE = 50; // Max safes to process in one invocation
+type SafeTx = typeof safeTransactions.$inferSelect;
 
-interface PollResult {
-  safeAddress: string;
-  chainId: number;
-  txsProcessed: number;
+export interface PollResult {
+  safesWatched: number;
   notificationsSent: number;
-  error?: string;
+  errors: string[];
 }
 
 /**
- * Main poll function — called by /api/poll (Vercel Cron)
- * Processes all monitored Safes, detects new/changed transactions,
- * and dispatches notifications.
+ * One poll cycle:
+ *  1. Read executions (multisig and module) from each chain's RPC. No Safe API quota.
+ *  2. Read pending transactions for all Safes from the Safe API, when the quota allows.
  */
-export async function runPoll(): Promise<{ results: PollResult[]; totalNotifications: number }> {
-  const allSafes = await getAllDistinctMonitoredSafes();
-  const results: PollResult[] = [];
-  let totalNotifications = 0;
+export async function runPoll(): Promise<PollResult> {
+  const safes = await getAllDistinctMonitoredSafes();
+  const result: PollResult = { safesWatched: safes.length, notificationsSent: 0, errors: [] };
 
-  // Process in batches to avoid timeout on large deployments
-  const batch = allSafes.slice(0, POLL_BATCH_SIZE);
-
-  // Process all safes concurrently (with some parallelism limit)
-  const CONCURRENCY = 5;
-  for (let i = 0; i < batch.length; i += CONCURRENCY) {
-    const chunk = batch.slice(i, i + CONCURRENCY);
-    const chunkResults = await Promise.all(
-      chunk.map(({ safeAddress, chainId }) => pollOneSafe(safeAddress, chainId)),
-    );
-    for (const r of chunkResults) {
-      results.push(r);
-      totalNotifications += r.notificationsSent;
+  for (const chainId of new Set(safes.map((s) => s.chainId))) {
+    try {
+      const addresses = safes.filter((s) => s.chainId === chainId).map((s) => s.safeAddress);
+      const { events, cursor } = await fetchExecutions(addresses, chainId, await getChainCursor(chainId));
+      for (const event of events) result.notificationsSent += await handleExecution(event, chainId);
+      // Saved only after every event is handled, so a failure is retried next time.
+      await setChainCursor(chainId, cursor);
+    } catch (err) {
+      result.errors.push(`executions on chain ${chainId}: ${errorText(err)}`);
     }
   }
 
-  return { results, totalNotifications };
-}
-
-async function pollOneSafe(safeAddress: string, chainId: number): Promise<PollResult> {
-  const result: PollResult = {
-    safeAddress,
-    chainId,
-    txsProcessed: 0,
-    notificationsSent: 0,
-  };
-
   try {
-    const txs = await fetchMultisigTransactions(safeAddress, chainId, 20);
-
-    // Get existing known hashes to detect new ones
-    const existingHashes = new Set(await getExistingTxHashesForSafe(safeAddress, chainId));
-
-    for (const tx of txs) {
-      const currentStatus = getTxStatus(tx);
-      const isNew = !existingHashes.has(tx.safeTxHash);
-
-      // Decode calldata
-      let decoded = null;
+    const thresholds = new Map<string, number>();
+    for (const tx of (await fetchQueueIfDue(safes)) ?? []) {
       try {
-        decoded = await decodeTx({
-          to: tx.to,
-          value: tx.value,
-          data: tx.data,
-          chainId,
-        });
+        const key = `${tx.chainId}:${tx.safe.toLowerCase()}`;
+        const threshold = thresholds.get(key) ?? (await getThreshold(tx.safe, tx.chainId));
+        thresholds.set(key, threshold);
+        result.notificationsSent += await handlePending(tx, threshold);
       } catch (err) {
-        console.error(`[poller] Decode error for ${tx.safeTxHash}:`, err);
-      }
-
-      const txType = decoded?.type as TxType | null;
-
-      // Upsert into DB
-      const dbTx = await upsertSafeTransaction({
-        safeAddress,
-        chainId,
-        safeTxHash: tx.safeTxHash,
-        nonce: tx.nonce,
-        status: currentStatus,
-        txType: txType ?? null,
-        toAddress: tx.to,
-        valueWei: tx.value,
-        calldata: tx.data,
-        decodedSummary: decoded,
-        onChainHash: tx.transactionHash,
-        confirmationCount: tx.confirmations?.length ?? 0,
-        requiredConfirmations: tx.confirmationsRequired,
-        rawPayload: tx as unknown as Record<string, unknown>,
-      });
-
-      result.txsProcessed++;
-
-      // Skip watermarked — never notify
-      if (dbTx.status === 'watermarked') continue;
-
-      // Determine which notification type to send
-      const notifType = statusToNotifType(currentStatus);
-      if (!notifType) continue;
-
-      // Fan out to all communities watching this Safe
-      const communities = await getCommunitiesForSafe(safeAddress, chainId);
-
-      for (const community of communities) {
-        // Check dedup
-        const alreadySent = await wasNotificationSent(dbTx.id, community.id, notifType);
-        if (alreadySent) continue;
-
-        // Send the notification
-        try {
-          const msgId = await sendNotification({
-            community,
-            safeTx: dbTx,
-            notificationType: notifType,
-            safeAddress,
-            chainId,
-          });
-
-          await recordNotificationSent({
-            safeTxId: dbTx.id,
-            communityId: community.id,
-            notificationType: notifType,
-            telegramMessageId: msgId,
-          });
-
-          result.notificationsSent++;
-        } catch (err) {
-          console.error(
-            `[poller] Failed to send notification for ${tx.safeTxHash} to chat ${community.telegramChatId}:`,
-            err,
-          );
-        }
+        result.errors.push(`pending ${tx.safeTxHash}: ${errorText(err)}`);
       }
     }
   } catch (err) {
-    if (err instanceof SafeFetchError) {
-      result.error = err.message;
-      if (!err.retryable) {
-        console.error(`[poller] Non-retryable error for ${safeAddress} (chain ${chainId}):`, err.message);
-      }
-    } else {
-      const message = err instanceof Error ? err.message : 'Unknown error';
-      result.error = message;
-      console.error(`[poller] Unexpected error for ${safeAddress} (chain ${chainId}):`, err);
-    }
+    result.errors.push(`queue: ${errorText(err)}`);
   }
-
   return result;
 }
 
-function statusToNotifType(status: TxStatus): 'pending' | 'executed' | 'cancelled' | null {
-  switch (status) {
-    case 'pending':
-      return 'pending';
-    case 'executed':
-      return 'executed';
-    case 'cancelled':
-      return 'cancelled';
-    default:
-      return null;
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message.split('\n')[0]! : 'Unknown error';
+}
+
+async function safeDecode(
+  tx: { to: string; value: string; data: string | null },
+  chainId: number,
+): Promise<DecodedSummaryJson | null> {
+  try {
+    return await decodeTx({ ...tx, chainId });
+  } catch (err) {
+    console.error('[poller] Decode error:', err);
+    return null;
   }
+}
+
+async function handlePending(tx: QueueTx, threshold: number): Promise<number> {
+  const existing = await getSafeTransaction(tx.safeTxHash, tx.chainId);
+  const decoded = existing?.decodedSummary ?? (await safeDecode(tx, tx.chainId));
+  const dbTx = await upsertSafeTransaction({
+    safeAddress: tx.safe,
+    chainId: tx.chainId,
+    safeTxHash: tx.safeTxHash,
+    nonce: tx.nonce,
+    status: 'pending',
+    txType: decoded?.type ?? null,
+    toAddress: tx.to,
+    valueWei: tx.value,
+    calldata: tx.data,
+    decodedSummary: decoded,
+    onChainHash: null,
+    confirmationCount: tx.confirmations.length,
+    requiredConfirmations: threshold,
+    rawPayload: tx,
+  });
+  if (dbTx.status !== 'pending') return 0; // executed, or in the queue before Siggy was added
+
+  const since = new Date(tx.created);
+  const isReady = tx.confirmations.length >= threshold;
+  const { sent, justSentTo } = await notify(dbTx, 'pending', since);
+  if (!isReady) return sent;
+  // The "proposed" message already says "Ready to execute" when it is.
+  const ready = await notify(dbTx, 'ready', since, justSentTo);
+  return sent + ready.sent;
+}
+
+async function handleExecution(event: ExecutionEvent, chainId: number): Promise<number> {
+  const status = event.success ? 'executed' : 'cancelled';
+  const base = { safeAddress: event.safeAddress, chainId, status, onChainHash: event.txHash } as const;
+  let dbTx: SafeTx;
+
+  if (event.kind === 'module') {
+    const summaries: string[] = [];
+    for (const call of event.calls.slice(0, 5)) {
+      const decoded = await safeDecode(call, chainId);
+      if (decoded) summaries.push(decoded.summary);
+    }
+    if (event.calls.length > 5) summaries.push(`…and ${event.calls.length - 5} more calls`);
+    dbTx = await upsertSafeTransaction({
+      ...base,
+      safeTxHash: `module:${event.txHash}:${event.safeAddress}`,
+      nonce: null,
+      txType: 'contract_call',
+      toAddress: event.calls[0]?.to ?? null,
+      valueWei: null,
+      calldata: null,
+      decodedSummary: {
+        type: 'contract_call',
+        summary: summaries.join('\n') || 'Details not available',
+        confidence: 'medium',
+      },
+      confirmationCount: 0,
+      requiredConfirmations: null,
+      rawPayload: { module: event.calls[0]?.module ?? null },
+    });
+  } else {
+    const safeTxHash = event.safeTxHash!;
+    const existing = await getSafeTransaction(safeTxHash, chainId);
+    let details: QueueTx | null = null;
+    if (!existing?.toAddress) {
+      try {
+        details = await fetchTxByHash(safeTxHash);
+      } catch (err) {
+        // The alert matters more than its details, so send it without them.
+        console.error(`[poller] No details for ${safeTxHash}: ${errorText(err)}`);
+      }
+    }
+    const decoded = existing?.decodedSummary ?? (details && (await safeDecode(details, chainId)));
+    dbTx = await upsertSafeTransaction({
+      ...base,
+      safeTxHash,
+      nonce: existing?.nonce ?? details?.nonce ?? null,
+      txType: decoded?.type ?? null,
+      toAddress: existing?.toAddress ?? details?.to ?? null,
+      valueWei: existing?.valueWei ?? details?.value ?? null,
+      calldata: existing?.calldata ?? details?.data ?? null,
+      decodedSummary: decoded ?? null,
+      confirmationCount: existing?.confirmationCount || details?.confirmations.length || 0,
+      requiredConfirmations: existing?.requiredConfirmations ?? null,
+      rawPayload: details ?? (existing?.rawPayload as Record<string, unknown> | undefined) ?? {},
+    });
+  }
+  return (await notify(dbTx, status, event.executedAt)).sent;
+}
+
+/** Notify every chat that was already watching this Safe at `since`, once per type. */
+async function notify(
+  dbTx: SafeTx,
+  notificationType: NotificationType,
+  since: Date,
+  alreadyCovered: Set<number> = new Set(),
+): Promise<{ sent: number; justSentTo: Set<number> }> {
+  const justSentTo = new Set<number>();
+  for (const { community, watchingSince } of await getWatchersForSafe(dbTx.safeAddress, dbTx.chainId)) {
+    if (since < watchingSince) continue;
+    if (await wasNotificationSent(dbTx.id, community.id, notificationType)) continue;
+    let telegramMessageId: number | null = null;
+    if (!alreadyCovered.has(community.id)) {
+      telegramMessageId = await sendNotification({
+        community,
+        safeTx: dbTx,
+        notificationType,
+        safeAddress: dbTx.safeAddress,
+        chainId: dbTx.chainId,
+      });
+      justSentTo.add(community.id);
+    }
+    await recordNotificationSent({
+      safeTxId: dbTx.id,
+      communityId: community.id,
+      notificationType,
+      telegramMessageId,
+    });
+  }
+  return { sent: justSentTo.size, justSentTo };
 }
