@@ -1,15 +1,16 @@
 {
   "rewrites": [
-    { "source": "/", "destination": "/index.html" }
-  ],
-  "crons": [
     {
-      "path": "/api/poll",
-      "schedule": "* * * * *"
+      "source": "/",
+      "destination": "/index.html"
     }
   ],
   "functions": {
-    "api/telegram.ts": { "maxDuration": 30 },
-    "api/poll.ts": { "maxDuration": 60 }
+    "api/telegram.ts": {
+      "maxDuration": 30
+    },
+    "api/poll.ts": {
+      "maxDuration": 60
+    }
   }
 }

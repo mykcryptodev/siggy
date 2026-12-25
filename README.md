@@ -20,7 +20,20 @@ A Telegram bot that monitors Gnosis Safe multisig wallets and posts human-readab
 - **Hosting**: Vercel (serverless functions + cron)
 - **Blockchain**: viem
 
-## Setup
+## Self-hosting (current production setup)
+
+Siggy runs as one long-lived process that receives Telegram updates by long polling and checks Safes every 60 seconds. It needs PostgreSQL but no public URL. Vercel only serves the homepage.
+
+```bash
+npm install
+npm run db:migrate   # requires DATABASE_URL
+npm run build
+npm start            # requires DATABASE_URL and TELEGRAM_BOT_TOKEN
+```
+
+Starting it removes the bot's Telegram webhook, so don't run it alongside a webhook deployment. To run fully on Vercel instead, follow the steps below and add a cron for `/api/poll` to `vercel.json`.
+
+## Setup (Vercel)
 
 ### 1. Clone and install
 
